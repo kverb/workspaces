@@ -20,75 +20,67 @@ func main() {
 		stubPaths = append(stubPaths, stubPath)
 		return nil
 	})
-	basePath := flag.String("base", "", "Path to a specific template (if empty, generates all)")
-	outputPath := flag.String("output", "Dockerfile", "Output path (ignored in bulk mode)")
+	
+	// Default base is usually your templates/base.dockerfile.tmpl
+	basePath := flag.String("base", "templates/base.dockerfile.tmpl", "The master template that contains the Arch Linux setup")
+	target := flag.String("target", "", "Generate a specific variant only (e.g. 'node')")
 	flag.Parse()
 
-	// 1. Determine if we are in "Bulk Mode" (no specific base template provided)
-	if *basePath == "" {
-		generateAll()
+	if *target == "" {
+		generateAll(*basePath)
 	} else {
-		// 2. Individual Mode (standard behavior)
-		generateFile(*basePath, *outputPath, stubPaths)
+		// Individual mode
+		variantPath := filepath.Join("templates", *target+".dockerfile.tmpl")
+		outputPath := filepath.Join("Dockerfiles", strings.Title(*target)+".Dockerfile")
+		generateFile(*basePath, outputPath, append(stubPaths, variantPath))
 	}
 }
 
-func generateAll() {
+func generateAll(baseTmplPath string) {
 	templateDir := "templates"
 	outputDir := "Dockerfiles"
 
-	// Ensure output directory exists
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
-		log.Fatalf("failed to create output directory: %v", err)
-	}
+	os.MkdirAll(outputDir, 0755)
 
-	files, err := filepath.Glob(filepath.Join(templateDir, "*.tmpl"))
-	if err != nil {
-		log.Fatalf("failed to scan templates: %v", err)
-	}
+	// We look for all templates EXCEPT the base template itself
+	files, _ := filepath.Glob(filepath.Join(templateDir, "*.tmpl"))
 
-	if len(files) == 0 {
-		log.Println("No .tmpl files found in /templates")
-		return
-	}
-
-	for _, tmplPath := range files {
-		// Example: templates/node.dockerfile.tmpl -> Node.Dockerfile
-		baseName := filepath.Base(tmplPath)
-		nameParts := strings.Split(baseName, ".")
-		workspaceType := nameParts[0]
-
-		// Capitalize first letter
-		capitalizedType := strings.Title(workspaceType)
-		var outName string;
- 		if (nameParts[0] == "base") {
-			outName = "Dockerfile"
-		} else {
-			outName = fmt.Sprintf("%s.Dockerfile", capitalizedType)
+	for _, variantTmpl := range files {
+		// Skip the base template so we don't nest it inside itself
+		if filepath.Base(variantTmpl) == filepath.Base(baseTmplPath) {
+			// Generate the "Base" image (workspaces:latest)
+			generateFile(baseTmplPath, filepath.Join(outputDir, "Dockerfile"), []string{})
+			continue
 		}
+
+		// Prepare Naming
+		baseName := filepath.Base(variantTmpl)
+		workspaceType := strings.Split(baseName, ".")[0]
+		outName := fmt.Sprintf("%s.Dockerfile", strings.Title(workspaceType))
 		finalOutputPath := filepath.Join(outputDir, outName)
 
-		// For bulk mode, we assume stubs are empty or handled differently
-		// If you have specific stubs for bulk mode, you can logic them in here
-		generateFile(tmplPath, finalOutputPath, []string{})
+		// CRITICAL: We use baseTmplPath as the skeleton, 
+		// and variantTmpl as a "Section" (stub) to be injected.
+		generateFile(baseTmplPath, finalOutputPath, []string{variantTmpl})
 	}
 }
 
-func generateFile(tmplPath, outPath string, stubs []string) {
+func generateFile(baseTmplPath, outPath string, sectionPaths []string) {
 	var sections []string
-	for _, path := range stubs {
+	for _, path := range sectionPaths {
 		content, err := os.ReadFile(path)
 		if err != nil {
-			log.Fatalf("failed to read stub '%s': %v", path, err)
+			log.Printf("Warning: could not read section file %s: %v", path, err)
+			continue
 		}
 		sections = append(sections, string(content))
 	}
 
 	data := DockerfileData{Sections: sections}
 
-	tmpl, err := template.ParseFiles(tmplPath)
+	tmpl, err := template.ParseFiles(baseTmplPath)
 	if err != nil {
-		log.Fatalf("failed to parse template %s: %v", tmplPath, err)
+		log.Fatalf("failed to parse base template %s: %v", baseTmplPath, err)
 	}
 
 	outputFile, err := os.Create(outPath)
