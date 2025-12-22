@@ -1,38 +1,25 @@
 # Use an Arch Linux base image
 FROM archlinux:latest
 
-# this should be built and ran from an already cloned local copy of a repo
-# see https://github.com/moby/moby/issues/38814 for ulimit issue
-# docker build --ulimit "nofile=1024:1048576"  --build-arg USER_NAME=<user-name> -t <image-name> .
-# docker run -it -v $(pwd):/usr/src/app -d --name <container-name> <image-name>
-# docker attach <container-name>
+# Build args
 ARG USER_NAME=jim
-RUN echo "User Name is: ${USER_NAME}"
-# Create a non-root user to use yay
-RUN useradd -m "${USER_NAME}" \
-    # Allow '${USER_NAME}' to run sudo without password prompt
-    && echo "${USER_NAME} ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
+ARG EXTRA_PKGS=""
 
-# set up some of our custom config
-# Since we don't want/need all of the files from dotfiles, we need to 
-# un-ignore specific files or dirs in the .dockerignore file
-COPY --chown=${USER_NAME}:${USER_NAME} dotfiles /home/${USER_NAME}
-COPY --chown=${USER_NAME}:${USER_NAME} dotfiles/.config/gitconfig /home/${USER_NAME}/.gitconfig
-# i prefer a different prompt to better differentiate when we're in docker
-COPY --chown=${USER_NAME}:${USER_NAME} config/starship.toml /home/${USER_NAME}/.config/starship.toml
+# 1. INITIAL SETUP, KEYRING FIX, & SUDO
+# We MUST do this first so the user and subsequent package installs have a valid trust database.
+# 1. INITIAL SETUP, KEYRING FIX, & SUDO
+RUN pacman-key --init && \
+    pacman-key --populate archlinux && \
+    pacman -Sy --noconfirm archlinux-keyring && \
+    pacman -Syu --noconfirm sudo && \
+    useradd -m "${USER_NAME}" && \
+    echo "${USER_NAME} ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
 
-# idk why but the latest makepkg default conf is really slow.
-# this conf disables debug packages and compression
-COPY --chown=root:root config/makepkg.conf /etc/makepkg.conf
-
-# Update system and install base-devel and git for AUR packages, and other dependencies
-# Run reflector to optimize the mirror list
-RUN pacman -Syu --noconfirm \
-    && pacman -S --noconfirm reflector \
-    && reflector --verbose --latest 5 --sort rate --save /etc/pacman.d/mirrorlist
-
-RUN pacman -Syu --noconfirm \
-    && pacman -S --noconfirm \
+# 2. SYSTEM UPGRADE & CORE TOOLING
+# We group the mirror optimization with the system upgrade to ensure consistency.
+RUN pacman -S --noconfirm reflector && \
+    reflector --latest 10 --protocol https --sort rate --save /etc/pacman.d/mirrorlist && \
+    pacman -Syu --noconfirm \
     base-devel \
     git \
     git-delta \
@@ -41,23 +28,32 @@ RUN pacman -Syu --noconfirm \
     tig \
     tmux \
     vim \
-    xh
+    xh \
+    gnupg \
+    openssh && \
+    pacman -Scc --noconfirm
 
-# Switch to the non-root user (yay requires non-root)
+# 3. AUR HELPER (yay)
+# Switch to user early to handle AUR builds.
 USER ${USER_NAME}
 WORKDIR /home/${USER_NAME}
 
-# Install pkgs from AUR using yay
-RUN git clone https://aur.archlinux.org/yay.git \
-    && cd yay \
-    && makepkg -si --noconfirm \
-    && cd .. \
-    && rm -rf yay
+RUN git clone https://aur.archlinux.org/yay-bin.git /tmp/yay-bin && \
+    cd /tmp/yay-bin && \
+    makepkg -si --noconfirm && \
+    rm -rf /tmp/yay-bin
 
-# add more AUR pkgs here at build time if needed
-# docker build --build-arg EXTRA_PKGS='pkg1 pkg2 pkg3'
-ARG EXTRA_PKGS
-RUN yay -S --noconfirm helix \
+# 4. CUSTOM CONFIGURATION & DOTFILES
+# We move these later in the file so that if you change a gitconfig or starship.toml, 
+# Docker doesn't have to re-run the entire pacman/yay install process.
+COPY --chown=root:root config/makepkg.conf /etc/makepkg.conf
+COPY --chown=${USER_NAME}:${USER_NAME} dotfiles /home/${USER_NAME}
+COPY --chown=${USER_NAME}:${USER_NAME} dotfiles/.config/gitconfig /home/${USER_NAME}/.gitconfig
+COPY --chown=${USER_NAME}:${USER_NAME} config/starship.toml /home/${USER_NAME}/.config/starship.toml
+
+# 5. INSTALL TOOLS (AUR & REPO)
+RUN yay -S --noconfirm \
+    helix \
     jq \
     starship \
     zoxide \
@@ -65,20 +61,20 @@ RUN yay -S --noconfirm helix \
     ranger \
     pacseek \
     bat \
-    ${EXTRA_PKGS}
+    ${EXTRA_PKGS} && \
+    yay -Scc --noconfirm
 
+# 6. DYNAMIC SECTIONS (Node, Bun, Go, etc.)
+# Note: stubs assume the non-root user (${USER_NAME}) is active
 WORKDIR /workspace
-
-# Include stub sections
-# Note: stubs should assume non-root user is being used
 # ---------------------
 {{- range .Sections }}
 {{ . }}
 {{- end }}
 # ---------------------
 
+# Fix GPG directory permissions (important for mounted volumes)
+RUN mkdir -p /home/${USER_NAME}/.gnupg && chmod 700 /home/${USER_NAME}/.gnupg
+
 # Open a shell when the container starts
-# CMD ["/usr/bin/fish"]
-
-
-
+CMD ["/usr/bin/fish"]

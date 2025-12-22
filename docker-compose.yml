@@ -1,33 +1,25 @@
-# docker-compose up -d [--build]
 version: '3.8'
+
 services:
-  # the interactive workspace for editing
-  workspaces-bun:
-    build:
-      context: .
-      dockerfile: Dockerfiles/Node.Dockerfile
-      args:
-        USER_NAME: "bunny"
-        EXTRA_PKGS: ""
-    env_file:
-      - .env
+  # Your specialized Arch+Node image from GHCR
+  workspace-node:
+    image: ghcr.io/kverb/workspaces-node:latest
+    container_name: ${PROJECT_NAME}-node
+    env_file: .env
     environment:
-      - GPG_TTY=${TTY}
-      - GPG_AGENT_INFO=${GPG_AGENT_INFO}
-    image: bun
-    container_name: bun1
+      - SSH_AUTH_SOCK=/run/host-services/ssh-auth.sock
+      - GPG_TTY=/dev/pts/0
     volumes:
-      # XXX: be mindful of where you create this container from
       - .:/workspace
+      # SSH Agent: allows pushing to GitHub using host's keys
+      - ${SSH_AUTH_SOCK}:/run/host-services/ssh-auth.sock
+      # GPG: allows signing commits
+      - ~/.gnupg:/home/bunny/.gnupg:ro
+      # Cloudflare/Wrangler: persists login across sessions
+      - ~/.config/wrangler:/home/bunny/.config/wrangler
     ports:
-      - "5173:5173"
-      # default hono
-      - "8787:8787"
-      # for cloudflare worker dev
-      - "8788:8788"
-      # for cloudflare oauth callback
-      - "8976:8976"
-    # equivalent of docker run -it
+      - "8787:8787"  # Wrangler/Hono
+      - "5173:5173"  # Vite/Frontend
     stdin_open: true
     tty: true
     ulimits:
@@ -35,21 +27,11 @@ services:
         soft: 1024
         hard: 1048576
 
-  bun-dev:
-    image: oven/bun
-    container_name: rundev
-    volumes:
-      - .:/workspace
-    ports:
-      - "5173:5173"
-      # default hono
-      - "8787:8787"
-      # for cloudflare worker dev
-      - "8788:8788"
-      # for cloudflare oauth callback
-      - "8976:8976"
-    ulimits:
-      nofile:
-        soft: 1024
-        hard: 1048576
-    command: bun run dev
+  # Optional: Runtime service for background tasks (like a DB or Bun runner)
+  # You can keep this or remove it if you prefer running everything in the 'workspace'
+  # runtime:
+  #   image: oven/bun:latest
+  #   volumes:
+  #     - .:/workspace
+  #   working_dir: /workspace
+  #   command: bun run dev
