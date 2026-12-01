@@ -2,6 +2,8 @@
 
 # on arch, we want to use pacman, not npm for globally installed npm packages
 RUN yay -S --noconfirm \
+    nodejs \
+    npm \
     eslint \
     eslint-language-server \
     prettier \

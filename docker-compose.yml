@@ -14,12 +14,13 @@ services:
       # SSH Agent: allows pushing to GitHub using host's keys
       - ${SSH_AUTH_SOCK}:/run/host-services/ssh-auth.sock
       # GPG: allows signing commits
-      - ~/.gnupg:/home/bunny/.gnupg:ro
+      - ~/.gnupg:/home/kverb/.gnupg:ro
       # Cloudflare/Wrangler: persists login across sessions
-      - ~/.config/wrangler:/home/bunny/.config/wrangler
+      - ~/.config/wrangler:/home/kverb/.config/wrangler
     ports:
       - "8787:8787"  # Wrangler/Hono
       - "5173:5173"  # Vite/Frontend
+      - "4321:4321"  # Astro dev
     stdin_open: true
     tty: true
     ulimits:

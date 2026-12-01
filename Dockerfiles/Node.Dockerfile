@@ -2,7 +2,9 @@
 FROM archlinux:latest
 
 # Build args
-ARG USER_NAME=jim
+ARG USER_NAME=kverb
+ARG USER_UID=1000
+ARG USER_GID=1000
 ARG EXTRA_PKGS=""
 
 # 1. INITIAL SETUP, KEYRING FIX, & SUDO
@@ -12,14 +14,13 @@ RUN pacman-key --init && \
     pacman-key --populate archlinux && \
     pacman -Sy --noconfirm archlinux-keyring && \
     pacman -Syu --noconfirm sudo && \
-    useradd -m "${USER_NAME}" && \
+    groupadd -g "${USER_GID}" "${USER_NAME}" && \
+    useradd -m -u "${USER_UID}" -g "${USER_GID}" "${USER_NAME}" && \
     echo "${USER_NAME} ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
 
 # 2. SYSTEM UPGRADE & CORE TOOLING
 # We group the mirror optimization with the system upgrade to ensure consistency.
-RUN pacman -S --noconfirm reflector && \
-    reflector --latest 10 --protocol https --sort rate --save /etc/pacman.d/mirrorlist && \
-    pacman -Syu --noconfirm \
+RUN pacman -Syu --noconfirm \
     base-devel \
     git \
     git-delta \
@@ -59,6 +60,11 @@ RUN yay -S --noconfirm \
     zoxide \
     eza \
     ranger \
+    ripgrep \
+    fd \
+    fzf \
+    lazygit \
+    github-cli \
     pacseek \
     bat \
     ${EXTRA_PKGS} && \
@@ -72,6 +78,8 @@ WORKDIR /workspace
 
 # on arch, we want to use pacman, not npm for globally installed npm packages
 RUN yay -S --noconfirm \
+    nodejs \
+    npm \
     eslint \
     eslint-language-server \
     prettier \
